@@ -1,0 +1,14 @@
+name: DefenderPower
+version: '1.2.1'
+main: smp.defender.power.DefenderPower
+api-version: '1.21'
+softdepend: [packetevents]
+description: 'Power stations for coal and water, and power for houses. Other plugins, like DefenderTrain, use the power'
+commands:
+  power:
+    description: Power stations for admins
+    usage: "/power kit [house|towers] | stats | houses on|off | everyone on|off"
+    permission: defender.power
+permissions:
+  defender.power:
+    default: op

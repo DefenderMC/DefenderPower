@@ -1,0 +1,3 @@
+# true: every player may use the power stations, switches and lamps, and put fuel in.
+# Only the owner, friends and admins pick things up or take fuel out. In the game: /power everyone on|off
+everyone-may-use: true
