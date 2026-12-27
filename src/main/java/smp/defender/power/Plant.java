@@ -26,22 +26,30 @@ final class Plant implements PowerSource {
     private Map<PowerUser, Double> using = new LinkedHashMap<>();
     /** Wheels that stand in water, as far as anybody could see. */
     private final Map<Machine, Boolean> wet = new HashMap<>();
+    /** The train depots that get their power from here. */
+    final List<Depot> depots = new ArrayList<>();
     /** How many houses hang on it. */
     int houses;
     /** Fuel that lies in the bunkers. */
     double waiting;
+    /** The big machines, or null when there are none. Then everything is like before 2.0. */
+    Works works;
 
     Plant(Machine desk) { this.desk = desk; store = desk.store; }
 
     List<Machine> of(Machine.Kind k) { return all.stream().filter(m -> m.kind == k).toList(); }
     int count(Machine.Kind k) { int n = 0; for (Machine m : all) if (m.kind == k) n++; return n; }
+    /** Is there a transformer, small or big? */
+    boolean gate() { return count(Machine.Kind.TRANSFORMER) + count(Machine.Kind.BIG_TRANSFORMER) > 0; }
     boolean isWet(Machine wheel) { return wet.getOrDefault(wheel, true); }
     /** Boilers need a chimney each. */
     int boilers() { return Math.min(count(Machine.Kind.BOILER), count(Machine.Kind.CHIMNEY)); }
-    @Override public boolean live() { return store.live(); }
+    @Override public boolean live() { return store.live() && (works == null || !works.steam.blown); }
+    /** Why no power leaves the station, for people, or null. */
+    String dark() { return !store.on ? "The power station is turned off" : works != null && works.steam.blown ? "The fuse of the power station is out. One click at its Control Desk or Control Wall brings the power back" : null; }
     @Override public double stored() { return store.stored; }
     @Override public double take(PowerUser user, double much) {
-        double got = store.live() ? Math.min(store.stored, Math.max(0, much)) : 0;
+        double got = live() ? Math.min(store.stored, Math.max(0, much)) : 0;
         store.take(got);
         if (got > 0) using.merge(user, got, Double::sum);
         return got;
@@ -50,7 +58,9 @@ final class Plant implements PowerSource {
     PowerNet.Reach reach() {
         double powered = 0, whole = 0;
         List<String> wrong = new ArrayList<>();
-        for (PowerNet n : nets) { PowerNet.Reach r = n.reach(this); powered += r.powered(); whole += r.whole(); wrong.addAll(r.problems()); }
+        List<PowerSource> from = new ArrayList<>(depots);
+        from.add(this);
+        for (PowerNet n : nets) for (PowerSource s : from) { PowerNet.Reach r = n.reach(s); powered += r.powered(); whole += r.whole(); for (String w : r.problems()) if (!wrong.contains(w)) wrong.add(w); }
         return new PowerNet.Reach(powered, whole, wrong);
     }
 
@@ -63,9 +73,9 @@ final class Plant implements PowerSource {
         double lies = 0;
         for (Machine m : all) {
             if (m.kind == Machine.Kind.WHEEL) { if (m.loaded()) wet.put(m, Machine.water(m.world, m)); if (isWet(m)) wheels++; }
-            if (m.kind == Machine.Kind.BUNKER && m.loaded() && m.block(m.barrel()).getState(false) instanceof Container c) { seen = true; lies += feed(c.getInventory()); }
+            if (m.kind.fuel() && m.loaded() && m.block(m.barrel()).getState(false) instanceof Container c) { seen = true; lies += m.lies = feed(c.getInventory()); }
         }
-        if (seen || count(Machine.Kind.BUNKER) == 0) waiting = lies;
+        if (seen || all.stream().noneMatch(m -> m.kind.fuel())) waiting = lies;
         store.second(wheels, boilers(), count(Machine.Kind.TURBINE));
         int fire = store.lit, smoke = store.lit, turn = store.turning, run = (store.lit + store.turning + Store.EACH - 1) / Store.EACH;
         for (Machine m : all) m.on = switch (m.kind) {
@@ -76,6 +86,7 @@ final class Plant implements PowerSource {
             case DESK -> store.on;
             default -> store.live();
         };
+        if (works != null) { double use = 0; for (double d : used.values()) use += d; works.second(use); }
     }
 
     /** Takes fuel out while there is room for a whole piece. @return what is left in there */
@@ -99,20 +110,22 @@ final class Plant implements PowerSource {
         return left;
     }
 
+    private static final String GONE = "The old machines are not made any more, so build the big ones";
     /** Everything that keeps it from working well, for people. */
     List<String> problems(Collection<PowerNet> all) {
         List<String> t = new ArrayList<>();
         int boilers = count(Machine.Kind.BOILER), chimneys = count(Machine.Kind.CHIMNEY), wheels = count(Machine.Kind.WHEEL), turbines = count(Machine.Kind.TURBINE);
-        if (boilers + wheels == 0) t.add("Nothing makes power. Place a boiler or a water wheel");
-        if (boilers > chimneys) t.add("Every boiler needs its own chimney. Missing: " + (boilers - chimneys));
-        if (boilers > 0 && count(Machine.Kind.BUNKER) == 0) t.add("There is no coal bunker for the fuel");
+        if (works != null) t.addAll(works.problems());
+        if (boilers + wheels == 0 && works == null) t.add("Nothing makes power. Place a Big Boiler, and a Steam Turbine");
+        if (boilers > chimneys) t.add("Every old boiler needs its own chimney. Missing: " + (boilers - chimneys) + ". " + GONE);
+        if (boilers > 0 && count(Machine.Kind.BUNKER) + count(Machine.Kind.YARD) == 0) t.add("There is nothing for the fuel. Place a Coal Yard");
         if (boilers > 0 && count(Machine.Kind.BUNKER) > 0 && store.fuel + waiting < 1) t.add("The coal bunker is empty");
-        if (turbines * Store.EACH < Math.min(boilers, chimneys) + Math.min(wheels, Store.WHEELS)) t.add("One turbine is enough for 2 boilers or 2 wheels. Place " + (turbines == 0 ? "a turbine" : "another turbine"));
+        if (turbines * Store.EACH < Math.min(boilers, chimneys) + Math.min(wheels, Store.WHEELS)) t.add((turbines == 0 ? "The old boilers and wheels have no turbine. " : "One old turbine is only enough for 2 old boilers or 2 wheels. ") + GONE);
         for (Machine m : of(Machine.Kind.WHEEL)) if (!isWet(m)) t.add("The water wheel at " + m.x + " " + m.y + " " + m.z + " has no water under it");
         if (wheels > Store.WHEELS) t.add("Only " + Store.WHEELS + " water wheels count");
         if (!store.on) t.add("The power station is turned off");
-        if (count(Machine.Kind.TRANSFORMER) == 0) t.add("Without a transformer no power gets out");
-        else if (nets.isEmpty() && houses == 0) t.add((all.stream().allMatch(PowerNet::knowsLines) ? "Nothing hangs on the transformer. Power poles bring the power to houses and to a small power house beside a railway" : "Nothing to join within " + (int) CABLE + " blocks of the transformer") + (all.isEmpty() ? "" : ". " + String.join(". ", all.stream().map(PowerNet::help).toList())));
+        if (!gate()) t.add("Without a transformer no power gets out. Place a Big Transformer");
+        else if (nets.isEmpty() && houses == 0) t.add((all.stream().allMatch(PowerNet::knowsLines) ? "Nothing hangs on the transformer. Power poles bring the power to houses and to a train depot" : "Nothing to join within " + (int) CABLE + " blocks of the transformer") + (all.isEmpty() ? "" : ". " + String.join(". ", all.stream().map(PowerNet::help).toList())));
         t.addAll(reach().problems());
         return t;
     }

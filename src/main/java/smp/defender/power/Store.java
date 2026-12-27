@@ -36,7 +36,8 @@ final class Store {
         }
     }
 
-    private void add(double much) { much = Math.min(much, MOST - stored); stored += much; made += much; }
+    boolean low() { return low; }
+    void add(double much) { much = Math.min(much, MOST - stored); stored += much; made += much; }
     boolean live() { return on && stored > 0; }
     void take(double much) { stored = Math.max(0, stored - much); }
 }

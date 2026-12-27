@@ -44,20 +44,21 @@ final class PowerScreen extends Canvas implements Listener {
 
     private State state(Plant p) {
         Store s = p.store;
-        int boilers = p.count(Machine.Kind.BOILER);
-        List<String> names = boilers > 2 ? List.of("BOILERS", "TURBINES") : List.of("BOILER 1", "BOILER 2");
+        int boilers = p.count(Machine.Kind.BOILER), bigs = p.works == null ? 0 : p.works.pipes.boilers.size();
+        List<String> names = boilers > 2 || boilers == 0 || p.works != null ? List.of("BOILERS", "TURBINES") : List.of("BOILER 1", "BOILER 2");
         List<T> rows = new ArrayList<>();
-        if (boilers > 2) { rows.add(new T(s.lit + " OF " + boilers + " BURNING", s.lit > 0 ? GOLD : GREY)); rows.add(new T("" + p.count(Machine.Kind.TURBINE), GOLD)); }
+        if (p.works != null) { int fire = s.lit + (int) p.works.pipes.boilers.stream().filter(b -> b.on).count(); rows.add(new T(fire + " OF " + (boilers + bigs) + " BURNING", fire > 0 ? GOLD : GREY)); rows.add(new T("" + (p.count(Machine.Kind.TURBINE) + p.works.turbines()), GOLD)); }
+        else if (boilers > 2) { rows.add(new T(s.lit + " OF " + boilers + " BURNING", s.lit > 0 ? GOLD : GREY)); rows.add(new T("" + p.count(Machine.Kind.TURBINE), GOLD)); }
         else for (int i = 0; i < 2; i++) rows.add(i >= boilers ? new T("NOT BUILT", GREY) : i < s.lit ? new T("BURNING", GOLD) : !s.on ? new T("OFF", GREY) : i >= p.boilers() ? new T("NO CHIMNEY", RED)
             : p.count(Machine.Kind.TURBINE) * Store.EACH <= Math.min(p.count(Machine.Kind.WHEEL), Store.WHEELS) + i ? new T("NO TURBINE", RED) : s.fuel <= 0 ? new T("NO FUEL", RED) : new T("READY", GREY));
         rows.add(new T(Math.round((s.fuel + p.waiting) / Numbers.COAL) + " COAL", s.fuel + p.waiting >= 1000 ? GOLD : RED));
         int wheels = p.count(Machine.Kind.WHEEL);
-        rows.add(wheels == 0 ? new T("NOT BUILT", GREY) : new T(s.turning + " TURNING", s.turning > 0 ? GREEN : GREY));
+        rows.add(wheels == 0 ? new T("NONE", GREY) : new T(s.turning + " TURNING", s.turning > 0 ? GREEN : GREY));
         rows.add(new T("+" + Math.round(s.made * 60) + "m a minute", s.made > 0 ? GREEN : GREY));
         double use = 60 * p.used.values().stream().mapToDouble(d -> d).sum();
         PowerNet.Reach r = p.reach();
         rows.add(new T(Math.round(use / 60) * 60 + "m a minute", use > 0 ? RED : GREY));
-        rows.add(p.count(Machine.Kind.TRANSFORMER) == 0 ? new T("NO TRANSFORMER", RED) : p.nets.isEmpty() && p.houses > 0 ? new T(p.houses + (p.houses == 1 ? " HOUSE" : " HOUSES"), GREEN) : p.nets.isEmpty() ? new T("NOT CONNECTED", RED)
+        rows.add(p.works != null && p.works.steam.blown ? new T("FUSE IS OUT", RED) : !p.gate() ? new T("NO TRANSFORMER", RED) : p.nets.isEmpty() && p.houses > 0 ? new T(p.houses + (p.houses == 1 ? " HOUSE" : " HOUSES"), GREEN) : p.nets.isEmpty() ? new T("NOT CONNECTED", RED)
             : r.whole() - r.powered() > 0.5 ? new T(Math.round(r.powered()) + " of " + Math.round(r.whole()) + "m", GOLD) : new T(Math.round(r.powered()) + "m, ALL GOOD", GREEN));
         // In steps, so the screen is not sent again every second for nothing.
         long shown = Math.round(s.stored / 100) * 100;
@@ -105,10 +106,10 @@ final class PowerScreen extends Canvas implements Listener {
         Plant plant = d.machine.plant;
         switch (button) {
             case 0 -> {
-                Machine bunker = plant.of(Machine.Kind.BUNKER).stream().filter(Machine::loaded).findFirst().orElse(null);
+                Machine bunker = plant.all.stream().filter(m -> m.kind.fuel()).filter(Machine::loaded).findFirst().orElse(null);
                 if (bunker != null) { bunker(p, bunker); return; }
                 p.closeInventory();
-                Builder.say(p, "There is no coal bunker near this desk", false);
+                Builder.say(p, "There is no Coal Yard near this desk", false);
             }
             case 1 -> { plant.store.backup = !plant.store.backup; grid.save(); open(p, d.machine); }
             case 2 -> { plant.store.on = !plant.store.on; grid.save(); open(p, d.machine); }
@@ -117,7 +118,7 @@ final class PowerScreen extends Canvas implements Listener {
                 List<String> all = plant.problems(grid.nets);
                 if (all.isEmpty()) Builder.say(p, "Everything works", true);
                 for (String t : all.subList(0, Math.min(8, all.size()))) Builder.say(p, t, false);
-                plant.used.forEach((who, much) -> Builder.say(p, who.name() + " uses " + Math.round(much * 60) + " m a minute", true));
+                HouseBuilder.lines(grid, plant).forEach(t -> Builder.say(p, t, true));
             }
         }
     }
@@ -139,7 +140,7 @@ final class PowerScreen extends Canvas implements Listener {
     private boolean stranger(Player p, Inventory top) {
         Location l = top.getType() == InventoryType.BARREL ? top.getLocation() : null;
         Machine m = l == null ? null : grid.at(l.getBlock());
-        return m != null && m.kind == Machine.Kind.BUNKER && !grid.allowed(m.owner, p);
+        return m != null && m.kind.fuel() && !grid.allowed(m.owner, p);
     }
 
     static void bunker(Player p, Machine m) { if (m.block(m.barrel()).getState(false) instanceof Container c) p.openInventory(c.getInventory()); }
